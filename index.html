@@ -623,7 +623,15 @@ function cargarGpx() {
     }
 
     window.coordsRutaActual = coords;
-    evaluarRutaGpx();
+    // Si la ruta baja de latitud 42.95 (zona sur de Cantabria / norte de Burgos-Palencia) y CyL no está cargado, lo cargamos automáticamente
+    var bajaAlSur = coords.some(function(c) { return c.at(0) < 43.05; });
+    if (bajaAlSur && !cylCargado) {
+      cargarCotosCyl();
+      setTimeout(evaluarRutaGpx, 1200);
+    } else {
+      evaluarRutaGpx();
+    }
+
   };
   lector.readAsText(archivo, 'UTF-8');
 }
@@ -1205,6 +1213,7 @@ map.on('popupclose', function(e) {
 });
 
 // Comprobador unificado de rutas GPX (Cantabria y Castilla y León)
+// Comprobador unificado y de alta precisión de rutas GPX
 function evaluarRutaGpx() {
   if (typeof cotosActivosCyl === 'undefined') window.cotosActivosCyl = {};
   if (typeof comunidadActiva === 'undefined') window.comunidadActiva = 'cantabria';
@@ -1217,25 +1226,32 @@ function evaluarRutaGpx() {
   capaPeligroGpx = L.layerGroup().addTo(map);
 
   var zonasAfectadas = [];
-  var todosLosPoligonos = [];
+  var capasPoligonos = [];
   window.resumenCotosRuta = [];
+
+  function rutaCruzaCapa(layer) {
+    var bounds = layer.getBounds();
+    var geo = layer.feature.geometry;
+    for (var i = 0; i < coords.length; i++) {
+      var pt = coords.at(i);
+      if (bounds.contains(pt) && puntoEnPoligonoNativo(pt, geo)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   // 1. Revisar Cotos de Cantabria
   if (capaCotosCantabria) {
     capaCotosCantabria.eachLayer(function(layer) {
-      todosLosPoligonos.push(layer.feature.geometry);
+      capasPoligonos.push(layer);
       var elSel = document.getElementById('selFecha');
       var fs = elSel ? elSel.value : '';
       var fProp = layer.feature.properties;
       var mat = obtenerMatCantabria(fProp);
       var activoHoy = fs && dbCantabria[fs] && dbCantabria[fs].cotos && dbCantabria[fs].cotos[mat];
 
-      var poligonoGeo = layer.feature.geometry;
-      var estaDentro = false;
-      for (var p = 0; p < coords.length; p += Math.max(1, Math.floor(coords.length / 100))) {
-        if (puntoEnPoligonoNativo(coords.at(p), poligonoGeo)) { estaDentro = true; break; }
-      }
-      if (estaDentro) {
+      if (rutaCruzaCapa(layer)) {
         var nombreCoto = 'Cantabria - Coto ' + mat + (fProp.NOMBRE ? ' (' + fProp.NOMBRE + ')' : '');
         window.resumenCotosRuta.push({ nombre: nombreCoto, peligro: !!activoHoy });
         if (activoHoy) {
@@ -1249,18 +1265,13 @@ function evaluarRutaGpx() {
   // 2. Revisar Zonas de Reserva de Cantabria
   if (capaZonasCantabria) {
     capaZonasCantabria.eachLayer(function(layer) {
-      todosLosPoligonos.push(layer.feature.geometry);
+      capasPoligonos.push(layer);
       var elSel = document.getElementById('selFecha');
       var fs = elSel ? elSel.value : '';
       var loteGeo = obtenerLoteGeoCantabria(layer.feature.properties);
       var activoHoy = fs && dbCantabria[fs] && dbCantabria[fs].lotes && dbCantabria[fs].lotes[loteGeo];
 
-      var poligonoGeo = layer.feature.geometry;
-      var estaDentro = false;
-      for (var p = 0; p < coords.length; p += Math.max(1, Math.floor(coords.length / 100))) {
-        if (puntoEnPoligonoNativo(coords.at(p), poligonoGeo)) { estaDentro = true; break; }
-      }
-      if (estaDentro) {
+      if (rutaCruzaCapa(layer)) {
         var nombreLote = 'Cantabria - Lote ' + loteGeo;
         window.resumenCotosRuta.push({ nombre: nombreLote, peligro: !!activoHoy });
         if (activoHoy) {
@@ -1275,17 +1286,11 @@ function evaluarRutaGpx() {
   var rutaTocaCyl = false;
   if (capaCotosCyl) {
     capaCotosCyl.eachLayer(function(layer) {
-      todosLosPoligonos.push(layer.feature.geometry);
+      capasPoligonos.push(layer);
       var p = layer.feature.properties || {};
       var mat = obtenerMatCyl(p);
-      var poligonoGeo = layer.feature.geometry;
-      var estaDentro = false;
 
-      for (var i = 0; i < coords.length; i += Math.max(1, Math.floor(coords.length / 100))) {
-        if (puntoEnPoligonoNativo(coords.at(i), poligonoGeo)) { estaDentro = true; break; }
-      }
-
-      if (estaDentro) {
+      if (rutaCruzaCapa(layer)) {
         rutaTocaCyl = true;
         var activoCyl = !!(mat && cotosActivosCyl[mat]);
         var nombreCyl = 'CyL - Coto ' + mat + (p.nombre ? ' (' + p.nombre + ')' : '');
@@ -1299,13 +1304,15 @@ function evaluarRutaGpx() {
   }
 
   var saleDeCotos = false;
-  if (todosLosPoligonos.length > 0) {
-    var paso = Math.max(1, Math.floor(coords.length / 80));
-    for (var k = 0; k < coords.length; k += paso) {
+  if (capasPoligonos.length > 0) {
+    for (var k = 0; k < coords.length; k++) {
+      var pt = coords.at(k);
       var puntoCubierto = false;
-      for (var m = 0; m < todosLosPoligonos.length; m++) {
-        if (puntoEnPoligonoNativo(coords.at(k), todosLosPoligonos.at(m))) {
-          puntoCubierto = true; break;
+      for (var m = 0; m < capasPoligonos.length; m++) {
+        var capaAct = capasPoligonos.at(m);
+        if (capaAct.getBounds().contains(pt) && puntoEnPoligonoNativo(pt, capaAct.feature.geometry)) {
+          puntoCubierto = true;
+          break;
         }
       }
       if (!puntoCubierto) { saleDeCotos = true; break; }
@@ -1379,6 +1386,7 @@ function evaluarRutaGpx() {
     btnDesc.style.display = 'block';
   }
 }
+
 
 function descargarFichaRuta() {
   var cotos = window.resumenCotosRuta || [];
