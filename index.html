@@ -146,8 +146,7 @@
     </a>
 
     <label style="display:block; font-size:13px; font-weight:bold; margin:6px 0 4px; color:#1e293b;">
-          <label style="display:block; font-size:13px; font-weight:bold; margin:6px 0 4px; color:#1e293b;">
-      Pegar tabla de la Junta (<script>
+        Pegar tabla de la Junta (<script>
         document.write('<a href="https://servicios.' + 'jcyl.es/emcc/buscadorCacerias.action" target="_blank" style="color:#2563eb; text-decoration:underline;">abrir web</a>');
       </script>):
     </label>
@@ -1152,19 +1151,14 @@ function cargarCotosCyl() {
       if (msg) { msg.style.color = '#dc2626'; msg.innerText = 'Error: ' + err.message; }
     });
 }
-
 function procesarTablaCyl() {
   var txt = document.getElementById('txtTablaCyl').value;
   var msg = document.getElementById('msgCyl');
   cotosActivosCyl = {};
 
   if (!txt || txt.trim() === '') {
-      if (matches) {
-    if (txt.toUpperCase().indexOf('BU-') > -1 && document.getElementById('chkBurgos')) document.getElementById('chkBurgos').checked = true;
-    if (txt.toUpperCase().indexOf('P-') > -1 && document.getElementById('chkPalencia')) document.getElementById('chkPalencia').checked = true;
-  }
-  actualizarCapasVisibles();
-
+    actualizarCapasVisibles();
+    if (capaCotosCyl) capaCotosCyl.setStyle(estiloCotoCyl);
     if (msg) { msg.style.color = '#d97706'; msg.innerText = 'Cuadro vacío. Mostrando todos los cotos.'; }
     if (window.coordsRutaActual) evaluarRutaGpx();
     return;
@@ -1174,6 +1168,10 @@ function procesarTablaCyl() {
   var encontrados = 0;
 
   if (matches) {
+    if (txt.toUpperCase().indexOf('BU-') > -1 && document.getElementById('chkBurgos')) document.getElementById('chkBurgos').checked = true;
+    if (txt.toUpperCase().indexOf('P-') > -1 && document.getElementById('chkPalencia')) document.getElementById('chkPalencia').checked = true;
+    actualizarCapasVisibles();
+
     matches.forEach(function(m) {
       var limpio = m.replace(/\s+/g, '');
       if (!cotosActivosCyl[limpio]) {
@@ -1206,8 +1204,11 @@ map.on('popupclose', function(e) {
   }
 });
 
-// Ampliar el comprobador de rutas GPX para que funcione también en Castilla y León
-evaluarRutaGpx = function() {
+// Comprobador unificado de rutas GPX (Cantabria y Castilla y León)
+function evaluarRutaGpx() {
+  if (typeof cotosActivosCyl === 'undefined') window.cotosActivosCyl = {};
+  if (typeof comunidadActiva === 'undefined') window.comunidadActiva = 'cantabria';
+
   var coords = window.coordsRutaActual;
   if (!coords || coords.length === 0) return;
 
@@ -1215,12 +1216,11 @@ evaluarRutaGpx = function() {
   if (capaPeligroGpx && map) map.removeLayer(capaPeligroGpx);
   capaPeligroGpx = L.layerGroup().addTo(map);
 
-  var zonasAfectadas = new Array();
-  var todosLosPoligonos = new Array();
+  var zonasAfectadas = [];
+  var todosLosPoligonos = [];
+  window.resumenCotosRuta = [];
 
-  window.resumenCotosRuta = new Array();
-
-    // 1. Revisar Cotos de Cantabria
+  // 1. Revisar Cotos de Cantabria
   if (capaCotosCantabria) {
     capaCotosCantabria.eachLayer(function(layer) {
       todosLosPoligonos.push(layer.feature.geometry);
@@ -1373,19 +1373,12 @@ evaluarRutaGpx = function() {
       }
     }
   }
-};
 
-// Mostrar el botón de descarga cada vez que se evalúa un GPX
-var evaluarConBoton = evaluarRutaGpx;
-evaluarRutaGpx = function() {
-  if (typeof cotosActivosCyl === 'undefined') window.cotosActivosCyl = {};
-  if (typeof comunidadActiva === 'undefined') window.comunidadActiva = 'cantabria';
-  evaluarConBoton();
   var btnDesc = document.getElementById('btnDescargarFicha');
   if (btnDesc && window.coordsRutaActual && window.coordsRutaActual.length > 0) {
     btnDesc.style.display = 'block';
   }
-};
+}
 
 function descargarFichaRuta() {
   var cotos = window.resumenCotosRuta || [];
