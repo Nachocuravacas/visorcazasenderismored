@@ -611,8 +611,18 @@ function cargarGpx() {
     L.circleMarker(coords.at(-1), { radius: 6, color: '#ffffff', weight: 2, fillColor: '#dc2626', fillOpacity: 1 })
       .bindPopup('<b>Fin de la ruta</b>').addTo(grupoRuta);
 
-    capaRutaGpx = grupoRuta.addTo(map);
-    map.fitBounds(lineaPrincipal.getBounds(), { paddingTopLeft: L.point(30, 30), paddingBottomRight: L.point(340, 30) });
+       capaRutaGpx = grupoRuta.addTo(map);
+    setTimeout(function() {
+      if (map && lineaPrincipal) {
+        map.invalidateSize();
+        var esMovil = window.innerWidth <= 600;
+        var opcionesZoom = esMovil
+          ? { padding:, maxZoom: 15 }
+          : { paddingTopLeft: L.point(30, 30), paddingBottomRight: L.point(340, 30), maxZoom: 15 };
+        map.fitBounds(lineaPrincipal.getBounds(), opcionesZoom);
+      }
+    }, 250);
+
 
     if (info) {
       info.style.color = '#1e293b';
