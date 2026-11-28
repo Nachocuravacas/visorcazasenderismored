@@ -1390,6 +1390,7 @@ function evaluarRutaGpx() {
 
 function descargarFichaRuta() {
   var cotos = window.resumenCotosRuta || [];
+  var coords = window.coordsRutaActual || [];
   var infoEl = document.getElementById('infoGpx');
   var nombreRuta = infoEl ? infoEl.innerText.replace('Ruta cargada:', '').trim() : 'Ruta GPX';
   var elFecha = document.getElementById('selFecha');
@@ -1398,18 +1399,55 @@ function descargarFichaRuta() {
   var hayPeligro = cotos.some(function(c) { return c.peligro; });
   var faltaTabla = cotos.some(function(c) { return c.sinTabla; });
 
+  // Recopilar las geometrías de los cotos que toca la ruta para dibujarlas en el croquis
+  var poligonosCroquis = [];
+  function recolectarPoligonos(capa, esCyl) {
+    if (!capa) return;
+    capa.eachLayer(function(layer) {
+      var bounds = layer.getBounds();
+      var geo = layer.feature.geometry;
+      var toca = false;
+      for (var i = 0; i < coords.length; i++) {
+        if (bounds.contains(coords[i]) && puntoEnPoligonoNativo(coords[i], geo)) {
+          toca = true;
+          break;
+        }
+      }
+      if (toca) {
+        var activo = false;
+        var p = layer.feature.properties || {};
+        if (esCyl) {
+          var matC = obtenerMatCyl(p);
+          activo = !!(matC && cotosActivosCyl[matC]);
+        } else {
+          var fs = elFecha ? elFecha.value : '';
+          var mat = obtenerMatCantabria(p);
+          var lote = obtenerLoteGeoCantabria(p);
+          activo = !!(fs && dbCantabria[fs] && ((dbCantabria[fs].cotos && dbCantabria[fs].cotos[mat]) || (dbCantabria[fs].lotes && dbCantabria[fs].lotes[lote])));
+        }
+        poligonosCroquis.push({ geo: geo, peligro: activo });
+      }
+    });
+  }
+  recolectarPoligonos(capaCotosCantabria, false);
+  recolectarPoligonos(capaZonasCantabria, false);
+  recolectarPoligonos(capaCotosCyl, true);
+
   var canvas = document.createElement('canvas');
   var ancho = 720;
-  var altoBase = 290;
+  var altoMapa = coords.length > 1 ? 260 : 0;
+  var altoBase = 310 + altoMapa;
   var altoLinea = 36;
   var alto = altoBase + Math.max(1, cotos.length) * altoLinea;
   canvas.width = ancho;
   canvas.height = alto;
   var ctx = canvas.getContext('2d');
 
+  // Fondo blanco
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, ancho, alto);
 
+  // Cabecera de estado
   ctx.fillStyle = hayPeligro ? '#dc2626' : (faltaTabla ? '#d97706' : '#16a34a');
   ctx.fillRect(0, 0, ancho, 85);
 
@@ -1421,55 +1459,176 @@ function descargarFichaRuta() {
   ctx.font = '15px Arial, sans-serif';
   ctx.fillText('Informe de Seguridad Cinegética - Cantabria, Burgos y Palencia', 28, 68);
 
+  // Datos de ruta y fecha
   ctx.fillStyle = '#1e293b';
   ctx.font = 'bold 16px Arial, sans-serif';
-  ctx.fillText('Ruta:', 28, 122);
+  ctx.fillText('Ruta:', 28, 118);
   ctx.font = '16px Arial, sans-serif';
-  ctx.fillText(nombreRuta.substring(0, 58), 85, 122);
+  ctx.fillText(nombreRuta.substring(0, 58), 85, 118);
 
   ctx.font = 'bold 16px Arial, sans-serif';
-  ctx.fillText('Fecha:', 28, 150);
+  ctx.fillText('Fecha:', 28, 144);
   ctx.font = '16px Arial, sans-serif';
-  ctx.fillText(fechaTxt, 85, 150);
+  ctx.fillText(fechaTxt, 85, 144);
 
-  ctx.strokeStyle = '#cbd5e1';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(28, 170);
-  ctx.lineTo(ancho - 28, 170);
-  ctx.stroke();
+  var cursorY = 165;
 
+  // Dibujar croquis gráfico de la ruta y los cotos si hay coordenadas
+  if (coords.length > 1) {
+    var boxX = 28, boxY = cursorY, boxW = ancho - 56, boxH = 240;
+
+    // Fondo y cuadrícula del croquis
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    for (var gx = boxX + 40; gx < boxX + boxW; gx += 40) {
+      ctx.beginPath(); ctx.moveTo(gx, boxY); ctx.lineTo(gx, boxY + boxH); ctx.stroke();
+    }
+    for (var gy = boxY + 40; gy < boxY + boxH; gy += 40) {
+      ctx.beginPath(); ctx.moveTo(boxX, gy); ctx.lineTo(boxX + boxW, gy); ctx.stroke();
+    }
+
+    // Calcular límites de la ruta con un pequeño margen
+    var minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+    coords.forEach(function(c) {
+      if (c[0] < minLat) minLat = c[0];
+      if (c[0] > maxLat) maxLat = c[0];
+      if (c[1] < minLon) minLon = c[1];
+      if (c[1] > maxLon) maxLon = c[1];
+    });
+
+    var padLat = (maxLat - minLat) * 0.18 || 0.005;
+    var padLon = (maxLon - minLon) * 0.18 || 0.005;
+    minLat -= padLat; maxLat += padLat;
+    minLon -= padLon; maxLon += padLon;
+
+    // Ajuste de aspecto para que el mapa no salga deformado
+    var midLatRad = ((minLat + maxLat) / 2) * Math.PI / 180;
+    var escalaLon = Math.cos(midLatRad);
+    var spanX = (maxLon - minLon) * escalaLon;
+    var spanY = (maxLat - minLat);
+    var escala = Math.min((boxW - 30) / spanX, (boxH - 30) / spanY);
+    var offsetX = boxX + (boxW - spanX * escala) / 2;
+    var offsetY = boxY + (boxH - spanY * escala) / 2;
+
+    function proyectar(lat, lon) {
+      return [
+        offsetX + (lon - minLon) * escalaLon * escala,
+        offsetY + (maxLat - lat) * escala
+      ];
+    }
+
+    // Recortar dibujo dentro del recuadro del croquis
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(boxX, boxY, boxW, boxH);
+    ctx.clip();
+
+    // 1. Pintar siluetas de los cotos que cruza la ruta
+    poligonosCroquis.forEach(function(item) {
+      var rings = [];
+      if (item.geo.type === 'Polygon') rings = item.geo.coordinates;
+      else if (item.geo.type === 'MultiPolygon') {
+        item.geo.coordinates.forEach(function(poly) { rings = rings.concat(poly); });
+      }
+      ctx.fillStyle = item.peligro ? 'rgba(220, 38, 38, 0.28)' : 'rgba(22, 163, 74, 0.15)';
+      ctx.strokeStyle = item.peligro ? '#dc2626' : '#16a34a';
+      ctx.lineWidth = 1.5;
+
+      rings.forEach(function(ring) {
+        ctx.beginPath();
+        ring.forEach(function(pt, idx) {
+          var xy = proyectar(pt[1], pt[0]);
+          if (idx === 0) ctx.moveTo(xy[0], xy[1]);
+          else ctx.lineTo(xy[0], xy[1]);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      });
+    });
+
+    // 2. Pintar contorno negro y línea amarilla de la ruta GPX
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    coords.forEach(function(c, idx) {
+      var xy = proyectar(c[0], c[1]);
+      if (idx === 0) ctx.moveTo(xy[0], xy[1]);
+      else ctx.lineTo(xy[0], xy[1]);
+    });
+    ctx.stroke();
+
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // 3. Puntos de Inicio (verde) y Fin (rojo)
+    var pIni = proyectar(coords[0][0], coords[0][1]);
+    ctx.fillStyle = '#16a34a';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(pIni[0], pIni[1], 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    var pFin = proyectar(coords[coords.length - 1][0], coords[coords.length - 1][1]);
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath(); ctx.arc(pFin[0], pFin[1], 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    ctx.restore();
+
+    // Borde del recuadro y mini-leyenda
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.fillRect(boxX + 8, boxY + boxH - 24, 245, 18);
+    ctx.fillStyle = '#334155';
+    ctx.font = 'bold 11px Arial, sans-serif';
+    ctx.fillText('🟢 Inicio   🔴 Fin   🟨 Ruta   🟥 Coto activo', boxX + 14, boxY + boxH - 11);
+
+    cursorY += boxH + 22;
+  }
+
+  // Listado escrito de cotos atravesados
   ctx.fillStyle = '#0f172a';
   ctx.font = 'bold 16px Arial, sans-serif';
-  ctx.fillText('Cotos y zonas atravesadas por el track (' + cotos.length + '):', 28, 198);
+  ctx.fillText('Cotos y zonas atravesadas por el track (' + cotos.length + '):', 28, cursorY);
+  cursorY += 28;
 
-  var y = 230;
   if (cotos.length === 0) {
     ctx.fillStyle = '#64748b';
     ctx.font = 'italic 15px Arial, sans-serif';
-    ctx.fillText('No se han detectado cotos mapeados en el recorrido (o están desmarcados).', 28, y);
+    ctx.fillText('No se han detectado cotos mapeados en el recorrido (o están desmarcados).', 28, cursorY);
   } else {
     cotos.forEach(function(item) {
       ctx.fillStyle = item.peligro ? '#fef2f2' : (item.sinTabla ? '#fffbeb' : '#f0fdf4');
-      ctx.fillRect(28, y - 20, ancho - 56, 28);
+      ctx.fillRect(28, cursorY - 20, ancho - 56, 28);
 
       ctx.fillStyle = item.peligro ? '#dc2626' : (item.sinTabla ? '#b45309' : '#15803d');
       ctx.font = 'bold 14px Arial, sans-serif';
       var etiqueta = item.peligro ? '[CON CAZA]' : (item.sinTabla ? '[SIN VERIFICAR]' : '[LIBRE]');
-      ctx.fillText(etiqueta + '  ' + item.nombre.substring(0, 55), 36, y);
-      y += altoLinea;
+      ctx.fillText(etiqueta + '  ' + item.nombre.substring(0, 55), 36, cursorY);
+      cursorY += altoLinea;
     });
   }
 
+  // Pie legal con marca de hora
+  var ahora = new Date();
+  var selloHora = ('0' + ahora.getDate()).slice(-2) + '/' + ('0' + (ahora.getMonth() + 1)).slice(-2) + '/' + ahora.getFullYear() + ' ' + ('0' + ahora.getHours()).slice(-2) + ':' + ('0' + ahora.getMinutes()).slice(-2);
   ctx.fillStyle = '#64748b';
   ctx.font = '11px Arial, sans-serif';
-  ctx.fillText('Exención de responsabilidad: Datos meramente informativos sujetos a cambios oficiales sin previo aviso.', 28, alto - 20);
+  ctx.fillText('Generado el ' + selloHora + ' | Datos meramente informativos sujetos a cambios oficiales sin previo aviso.', 28, alto - 18);
 
   var enlace = document.createElement('a');
   enlace.download = 'ficha-ruta-caza.png';
   enlace.href = canvas.toDataURL('image/png');
   enlace.click();
 }
+
 
 function actualizarCapasVisibles() {
   var verCant = document.getElementById('chkCantabria') ? document.getElementById('chkCantabria').checked : true;
