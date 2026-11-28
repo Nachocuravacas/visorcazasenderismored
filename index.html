@@ -554,9 +554,18 @@ function cargarGpx() {
   var archivo = document.getElementById('fGpx').files.item(0);
   var info = document.getElementById('infoGpx');
   var divAlerta = document.getElementById('alertaSeguridadGpx');
+  var btnDesc = document.getElementById('btnDescargarFicha');
+
+  if (capaRutaGpx && map) { map.removeLayer(capaRutaGpx); capaRutaGpx = null; }
+  if (capaPeligroGpx && map) { map.removeLayer(capaPeligroGpx); capaPeligroGpx = null; }
+  window.coordsRutaActual = new Array();
+  window.resumenCotosRuta = new Array();
+  if (divAlerta) { divAlerta.style.display = 'none'; divAlerta.innerHTML = ''; }
+  if (info) { info.innerHTML = ''; }
+  if (btnDesc) { btnDesc.style.display = 'none'; }
+
   if (!archivo) return;
 
-  if (divAlerta) { divAlerta.style.display = 'none'; divAlerta.innerHTML = ''; }
 
   var lector = new FileReader();
   lector.onload = function(e) {
@@ -1313,7 +1322,7 @@ function evaluarRutaGpx() {
     });
   }
 
-  var saleDeCotos = false;
+    var puntosFuera = 0;
   if (capasPoligonos.length > 0) {
     for (var k = 0; k < coords.length; k++) {
       var pt = coords.at(k);
@@ -1325,9 +1334,11 @@ function evaluarRutaGpx() {
           break;
         }
       }
-      if (!puntoCubierto) { saleDeCotos = true; break; }
+      if (!puntoCubierto) { puntosFuera++; }
     }
   }
+  var saleDeCotos = (capasPoligonos.length > 0) && (puntosFuera > coords.length * 0.20);
+
 
   var faltaTablaCyl = (comunidadActiva === 'cyl' || rutaTocaCyl) && (Object.keys(cotosActivosCyl).length === 0);
 
