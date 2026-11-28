@@ -617,8 +617,8 @@ function cargarGpx() {
         map.invalidateSize();
         var esMovil = window.innerWidth <= 600;
         var opcionesZoom = esMovil
-          ? { padding:, maxZoom: 15 }
-          : { paddingTopLeft: L.point(30, 30), paddingBottomRight: L.point(340, 30), maxZoom: 15 };
+         ? { padding: new Array(35, 35), maxZoom: 15 }
+         : { paddingTopLeft: L.point(30, 30), paddingBottomRight: L.point(340, 30), maxZoom: 15 };
         map.fitBounds(lineaPrincipal.getBounds(), opcionesZoom);
       }
     }, 250);
